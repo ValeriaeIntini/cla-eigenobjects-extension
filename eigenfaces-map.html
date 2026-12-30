@@ -1,0 +1,67 @@
+<div id="ef-map">
+<style>
+#ef-map{--a:var(--viz-series-1,Highlight);--b:var(--viz-series-2,GrayText);font-family:system-ui;text-align:center;container-type:inline-size;overflow-wrap:anywhere}
+#ef-map .box{padding:10px 6px;border-radius:10px;border:1px solid color-mix(in srgb,var(--ink,var(--a)) 55%,transparent);background:color-mix(in srgb,var(--ink,var(--a)) 8%,transparent)}
+#ef-map .row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#ef-map code{display:block;font:500 13px/1.6 monospace}
+#ef-map .arrow{font-size:13px;padding:5px}
+#ef-map .branch{--ink:var(--b)}
+#ef-map .fork{display:block;width:100%;height:28px;color:var(--b)}
+#ef-map .detail{text-align:left;margin-top:18px}
+#ef-map select{max-width:100%}
+#ef-map .deps{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+@container(max-width:510px){#ef-map .row{grid-template-columns:1fr}#ef-map .fork{display:none}#ef-map .row .box:before{content:"↓ ";float:left}}
+</style>
+<h3>Training and recognition</h3>
+<div class="arrow">scripts/02_run_m1_to_m4.py</div>
+<div class="box"><code>data.py</code>Load Olivetti faces and split by identity proportions</div>
+<div class="arrow">↓ Training images and labels</div>
+<div class="box"><code>eigenfaces.py</code>Fit PCA and project faces onto k eigenfaces</div>
+<div class="arrow">↓ Face coordinates</div>
+<div class="box"><code>classifiers.py</code>Match each face to its nearest training example</div>
+<div class="arrow">↓ Script 02 selects k by cross-validation and fits final models</div>
+<div class="box"><code>recognition.py</code>FittedRecognizer combines projection and classification<br>M4ModelBundle stores the PCA basis, recognizers and test set</div>
+<div class="arrow">↓ Script 02 saves</div>
+<div class="branch">
+<div class="box"><code>results/m4_olivetti_models.pkl</code></div>
+<svg class="fork" aria-hidden="true" viewBox="0 0 600 28" preserveAspectRatio="none"><path d="M300 0V25M100 25V12H500V25M95 19l5 6 5-6M295 19l5 6 5-6M495 19l5 6 5-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+<div class="row">
+<div class="box"><code>03_run_m5_m6_template.py</code>Score saved models under lighting changes and eye occlusion</div>
+<div class="box"><code>04_training_sample_count.py</code>Reuse settings and refit on smaller training sets</div>
+<div class="box"><code>05_run_m6_analysis.py</code>Inspect errors and compare components with m6_analysis.py</div>
+</div>
+</div>
+<div class="arrow">Independent experiment</div>
+<div class="box"><code>06_run_scaling_experiment.py</code>data.py → scaling.py → eigenfaces.py<br>Benchmark PCA as image size and sample count change</div>
+<div class="detail">
+<label class="form-label">Direct Python imports
+<select class="form-select" aria-label="Source file"></select></label>
+<div aria-live="polite" class="deps"></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('ef-map'),sel=root.querySelector('select'),out=root.querySelector('.deps')
+const names=['data','eigenfaces','classifiers','recognition','eigenfaces_plots','solver_benchmark','m6_analysis','scaling','02_run_m1_to_m4','03_run_m5_m6_template','04_training_sample_count','05_run_m6_analysis','06_run_scaling_experiment']
+const links=['','','','12','13','1','0123','1','012345','03','013','036','07']
+names.forEach((n,i)=>sel.add(new Option((i<8?'src/':'scripts/')+n+'.py',i)))
+function show(state){
+const i=names.indexOf(state?.modelContent?.file)
+sel.selectedIndex=i<0?3:i
+const list=links[sel.selectedIndex]
+out.textContent=list?'Imports →':'No local imports'
+for(const k of list){
+const el=document.createElement('code')
+el.className='box'
+el.textContent=names[k]+'.py'
+out.append(el)
+}}
+sel.onchange=()=>{
+const state={modelContent:{file:names[sel.selectedIndex]},privateContent:null}
+show(state)
+window.openai?.setWidgetState?.(state)?.catch(()=>{})
+}
+show(window.openai?.widgetState)
+window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)show(e.detail.globals.widgetState)})
+})()
+</script>
+</div>

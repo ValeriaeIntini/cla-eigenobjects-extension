@@ -1,0 +1,14 @@
+/data/
+/figures/
+/results/
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.vscode/
+venv/
+.ipynb_checkpoints/
+/report/*
+!/report/main.tex
+!/report/references.bib
+!/report/figures/

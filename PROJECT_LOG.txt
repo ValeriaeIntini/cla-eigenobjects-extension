@@ -1,0 +1,494 @@
+CLA PROJECT 8 - FACE RECOGNITION WITH EIGENFACES
+Project log and experiment notes | Snapshot dated 2 December 2026
+
+Research question
+How many principal components are needed to recognize a person, and what
+other sources of variation do the leading components capture?
+
+Contents
+  1. How the project developed
+  2. Current experimental design (M1–M4)
+  3. Current quantitative results (M2–M5)
+  4. Other things we tried
+  5. Draft text for the report
+  6. Verification, sources, and open work
+
+
+1. HOW THE PROJECT DEVELOPED
+===========================
+
+23 November | First complete Olivetti pipeline (61ae0f7)
+  Implemented the data loaders, stratified splitting, three SVD solvers,
+  eigenface projection and reconstruction, and custom 1-nearest-neighbor
+  (1-NN) classification. The first run compared reconstruction and
+  explained variance across ranks, then compared rank selection by
+  validation accuracy with rank selection by variance retention. Olivetti
+  was the dataset for the saved results. The setup script could also
+  inspect Labeled Faces in the Wild (LFW).
+
+24 November | Numerical verification and stability (b342334)
+  Tightened the Gram solver's filtering of the centering null mode.
+  Forming the Gram matrix squares the condition number on the nonzero
+  spectrum, so small apparent eigenvalues can lead to inaccurate
+  recovered vectors when dividing by the associated singular values.
+  The implementation keeps eigenvalues above 1e-12 times the largest
+  eigenvalue before taking square roots. The tests also check exactly
+  zero Euclidean self-distances and agreement with known solutions and
+  scikit-learn.
+
+30 November | Robustness and learning curves (5045188, 6aaa11d, e7318ed)
+  Added synthetic left-to-right lighting and black eye-band occlusion.
+  The first saved robustness run reused classifiers whose settings had
+  been selected by stratified CV in M4. The perturbation scores came
+  from one held-out split. The first saved lighting grid ended at 0.5
+  and the eye-band grid at 0.4. Both later extended to 0.7.
+  Added a separate repeated-CV experiment for training photos per person.
+
+2 December | Simpler experimental design and rerun
+  Removed a separate fixed 240/80 development split that existed for the
+  eigenface and reconstruction figures. Those figures now use the first
+  fold of the same four-fold CV used in M4. Its direct SVD fit is shared
+  by the numerical benchmark, the M2–M3 figures, and the first M4 fold.
+  The 80 held-out test photos and their order were verified against the
+  previous saved model bundle. The development photos now enter CV in
+  the order returned by the outer split. This changed fold assignments,
+  selected ranks, and some downstream scores.
+
+  M4 now focuses on raw-pixel Euclidean 1-NN, standard eigenfaces with
+  Euclidean 1-NN, and eigenfaces with the first three PCs skipped. The
+  separate dataset setup script was removed. M4 computes the training
+  and validation projections once per fold and slices them for each
+  candidate rank. M5 reuses the saved two-model bundle for robustness,
+  computes the clean score once per model, and generates one montage.
+  In the learning curve, each fold shuffles each person's training pool
+  once and uses prefixes to build nested subsets.
+
+
+2. CURRENT EXPERIMENTAL DESIGN (M1–M4)
+=====================================
+
+M1. Data and split
+  Olivetti Faces (AT&T / ORL) provides 400 aligned grayscale photos,
+  10 per person for 40 people. Photos are 64 x 64. Each becomes a vector
+  of 4,096 intensities in [0, 1], stored as float64. This is recognition
+  of known subjects, with different photos of the same people in the
+  development and test sets.
+
+  Outer stratified split, seed 42
+    Development: 320 photos, 8 per person.
+    Final test:    80 photos, 2 per person.
+
+  Four stratified folds on development data, seed 42
+    Each fold: 240 training photos and 80 validation photos.
+    Each development photo serves as validation once for a given k.
+    The held-out test photos enter only the final evaluation and the
+    fixed-model perturbation experiment.
+
+M2. PCA via SVD
+  With images as columns, the centered training matrix A_c has shape
+  4,096 x n_train. The mean is fitted on the training photos. In the
+  compact factorization A_c = U diag(s) V^T, the columns of U are
+  eigenfaces. For a face vector x and training mean mu:
+
+      z = U_k^T (x - mu)
+      x_reconstructed = mu + U_k z
+
+  k counts retained eigenfaces. The classifier always uses one neighbor.
+  For the drop-three variant, the first three columns are skipped and
+  the following k columns are retained. For example, k = 30 uses
+  PCs 4 through 33. Relative explained variance uses s_i^2 divided by
+  the total centered training energy. PCA fits use direct compact SVD
+  in recognition, with alternative solvers measured in the benchmark.
+
+M3. Reconstruction
+  The first development fold supplies the mean face, leading eigenfaces,
+  singular value spectrum, explained variance curve, and train and
+  validation reconstruction curves. The relative Frobenius error uses
+  ||X - X_reconstructed||_F / ||X - mu||_F, with mu fitted on the fold's
+  training photos. The example montage shows a validation photo at
+  k = 5, 15, 30, 60, and 120.
+
+M4. Selection and clean test evaluation
+  Candidate k values are 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100,
+  120, and 150. A fresh PCA basis is fitted on each fold's training
+  photos. Each model variant selects k from mean validation accuracy,
+  with the smaller k chosen when means tie.
+
+  Once k is selected, fit one shared PCA basis on all 320 development
+  photos and store the two sets of training coordinates for 1-NN. Score
+  the 80 test photos. Also score Euclidean 1-NN on raw pixels and
+  standard eigenfaces with k chosen to reach 80%, 90%, 95%, or 99%
+  explained variance on the 320 development photos.
+
+
+3. CURRENT QUANTITATIVE RESULTS (M2–M5)
+========================================
+
+M2. A single-size rank-50 numerical benchmark
+
+  Method               Fit (ms)  Traced peak (MiB)  Rel. error   Orth. defect
+  Direct compact SVD      30.26              30.48     0.33054       5.20e-15
+  Gram-matrix SVD         10.71              31.27     0.33054       1.18e-14
+  Randomized SVD          17.93              16.89     0.33332       5.84e-15
+  scikit-learn full PCA  145.20              30.50     0.33054       unlisted
+
+  Orthogonality defect is ||I - U_k^T U_k||_2. The randomized solver uses
+  seed 42, 10 oversampling columns, and 2 reorthogonalized power
+  iterations. With these settings, it used the smallest traced peak in
+  this run. Its rank-50 training reconstruction error was slightly
+  higher than direct SVD's. Its reconstructed matrix differed from the
+  direct rank-50 reconstruction by 0.09335 in Frobenius norm relative
+  to the centered data, and the largest relative difference among the
+  first 50 singular values was 4.08%. These quantities measure different
+  aspects of the approximation.
+
+  These are one-run measurements on the 4,096 x 240 training matrix.
+  Peak allocation comes from tracemalloc. The JSON key says
+  peak_mem_mb, and the code divides bytes by 1024^2. See Section 7 for
+  the full multi-repeat resolution and real-LFW scaling benchmark with
+  analytical memory and OS peak RSS measurements.
+
+M3. Selected points from the reconstruction curves
+
+  k           5       15       30       60       120
+  Train    0.67090  0.51717  0.41042  0.30106  0.17900
+  Val      0.70414  0.57767  0.49959  0.43377  0.37864
+
+  Reconstruction improves with k on both sets, and the gap grows as
+  more components are retained. In a direct check, the first three PCs
+  accounted for 46.11% of centered variance on the first fold's
+  training photos and 45.32% on all 320
+  development photos. These numbers come from different fitted bases.
+
+M4. Clean recognition and variance-based selection
+
+  Method                               k      Mean CV     Test     Correct
+  Raw-pixel Euclidean 1-NN             -        90.31%   92.50%      74/80
+  Standard eigenfaces                 40       91.56%   91.25%      73/80
+  Skip first three PCs                30       90.62%   91.25%      73/80
+
+  Variance retained on development     80%       90%       95%       99%
+  k on the full development fit         26        62       111       222
+  Clean test accuracy                91.25%    92.50%    92.50%    92.50%
+
+  The variance rows are all standard Euclidean eigenfaces. Capturing
+  99% of variance used 196 more components than capturing 80% and
+  correctly classified one additional test photo. The 90%, 95%, and 99%
+  rules all scored 74/80. The CV-selected models represent a face using
+  40 or 30 coordinates, compared with 4,096 inputs per face for the
+  pixel baseline. Treat a 1.25 percentage-point clean difference as one
+  photo on this test set.
+
+M5. Robustness of fixed models on the 80 held-out photos
+
+  Lighting adds a horizontal ramp from -strength to +strength, then
+  clips intensities to [0, 1]. Occlusion sets a horizontal band to zero,
+  centered 35% down the image. Its height is the chosen fraction of
+  image height, subject to rounding and image bounds. The two
+  perturbations are applied independently to clean test photos. The
+  model settings and the clean training coordinates are fixed.
+
+  Level                     0.0    0.1    0.2    0.3    0.4    0.5    0.6    0.7
+  Lighting, standard (%)   91.25  91.25  47.50  16.25   7.50   6.25   5.00   2.50
+  Lighting, skip 3 (%)     91.25  93.75  91.25  83.75  61.25  50.00  40.00  28.75
+  Occlusion, standard (%)  91.25  38.75  11.25  10.00   5.00   7.50   7.50   3.75
+  Occlusion, skip 3 (%)    91.25  40.00  20.00  15.00  11.25  10.00   3.75   3.75
+
+  At light strength 0.3, the standard model classified 13/80 photos
+  correctly and the skip-three model classified 67/80. The improvement
+  was much smaller under eye occlusion, and accuracy fell sharply for
+  both even with a band covering 10% of image height. This supports
+  discussing the lighting and occlusion results separately. The models
+  use individually selected k values, and the same 80 photos are
+  reused across levels. A matched-k comparison and component-level
+  analysis would help assess how much of the lighting difference comes
+  from skipping the leading PCs.
+
+M5. Training photos per person
+
+  Four-fold development CV was repeated with seeds 42–46. In each fold,
+  every count used a balanced, nested subset of the training pool and
+  the same 80 validation photos. A new basis and new 1-NN training
+  coordinates were fitted on each subset, with k and PC skipping held
+  at their M4-selected settings. With eight development photos per
+  person and four folds, each fold has six training photos per person.
+
+  Photos/person                     2           3           4           5           6
+  Total training photos            80         120         160         200         240
+  Standard mean ± SD (%)      70.44±3.86  78.75±4.13  84.50±2.99  88.06±3.12  91.06±2.54
+  Skip 3 mean ± SD (%)        69.31±4.00  77.69±3.24  84.00±3.20  87.44±2.92  90.25±2.36
+
+  SD is the population standard deviation in percentage points over
+  20 fold scores per count. These are descriptive development curves:
+  development data informed k selection, fold scores share data, and
+  the reserved test photos are outside this experiment. Both models
+  gained about 21 points going from two to six training photos.
+
+
+4. OTHER THINGS WE TRIED
+=========================
+
+Earlier recognition results (archived at a7b8e5f)
+  A fixed 240/80 split inside the development set served M2–M3. M4
+  reassembled those arrays before running CV. With the earlier input
+  order, CV produced the following results on the same 80 test photos.
+  Use these rows together when discussing the exploratory comparison.
+
+  Earlier method                      k      Mean CV     Clean test
+  Raw-pixel Euclidean 1-NN           -        91.56%         92.50%
+  Raw-pixel cosine 1-NN              -        86.87%         92.50%
+  Raw-pixel Euclidean centroid       -        84.69%         83.75%
+  Standard PCA, Euclidean 1-NN      60        92.19%         92.50%
+  Standard PCA, cosine 1-NN         60        91.87%         91.25%
+  Whitened PCA, Euclidean 1-NN      40        91.88%         95.00%
+  Skip first 3 PCs, Euclidean 1-NN  25        91.56%         95.00%
+
+Cosine distance
+  We tried cosine distance on raw pixels and PCA coordinates to compare
+  the direction of vectors with an ordinary Euclidean baseline. Raw
+  cosine tied raw Euclidean on the clean test photos but had lower mean
+  development validation accuracy. PCA cosine was one test photo
+  behind PCA Euclidean. At lighting strength 0.3, both scored 17.50%.
+  The simplified runner uses Euclidean distance throughout.
+
+Nearest centroid
+  We replaced all individual training examples for each person with one
+  mean image per class to see how much a single prototype could achieve.
+  It scored 83.75% on the earlier clean test set, about nine percentage
+  points below raw-pixel 1-NN. The centroid remains available in the
+  classifier module and is included in the verification against
+  scikit-learn.
+
+Whitening
+  We divided each retained PCA coordinate by its training standard
+  deviation, s_i / sqrt(n_train - 1), before applying Euclidean 1-NN.
+  This changes the relative weight of PCA directions. In the earlier
+  run it matched the skip-three model at 95.00% clean accuracy and
+  82.50% accuracy at lighting strength 0.3. At strength 0.5, it scored
+  21.25% while skipping three scored 45.00%. On the earlier development
+  learning curve, whitening averaged 67.44% with two training photos
+  per person, compared with 71.75% for standard Euclidean eigenfaces.
+  Whitening remains a useful appendix comparison. Its projection option
+  is still implemented and verified on synthetic data.
+
+Skipping the leading PCs
+  Skipping PCs is a targeted way to test whether large-variance
+  directions are useful for recognition. The earlier k = 25 result of
+  95.00% means 76 correct photos out of 80, compared with 74 for the
+  raw-pixel baseline. The final pipeline selects k = 30 and gets
+  73/80. It still shows a large advantage under the synthetic lighting
+  ramp. The earlier and current clean results illustrate sensitivity
+  to validation fold assignment and the selected dimensionality.
+  Both protocols fixed the test split and used development CV for k.
+
+Direct, Gram, and randomized SVD
+  We compared exact compact SVD, the smaller snapshot Gram eigenproblem,
+  a randomized range finder with QR reorthogonalization, and
+  scikit-learn full PCA. We also used a synthetic slow-decay singular
+  spectrum to verify that three randomized power iterations reduced
+  excess reconstruction error relative to zero iterations in that
+  example. Recognition models in the saved experiments use direct SVD.
+  The alternative solvers' recorded results concern factorization and
+  reconstruction.
+
+LFW and additional perturbations
+  An LFW loader and an optional dataset inspection path were available
+  during early development. The active experiment runners use Olivetti,
+  and the archived quantitative results available here are from that
+  dataset. Mouth-band occlusion, Gaussian noise, repeated robustness
+  splits, and a randomized-PCA recognition comparison were discussed as
+  extensions. The saved robustness evidence covers lighting and eye
+  occlusion on a fixed test split. Training photos per person has its
+  own repeated-CV evaluation.
+
+
+5. DRAFT TEXT FOR THE REPORT
+=============================
+
+Other recognition approaches tried
+  In exploratory runs we compared Euclidean and cosine distances, a
+  nearest-centroid baseline, and whitening of the PCA coordinates. On
+  the earlier Olivetti protocol, raw-pixel cosine and Euclidean 1-NN both
+  achieved 92.50% test accuracy, while nearest centroid achieved 83.75%.
+  Within eigenface coordinates, cosine and Euclidean 1-NN achieved
+  91.25% and 92.50%, respectively. Whitening and skipping the first
+  three PCs each reached 95.00% on that run. We retained the pixel
+  baseline, standard eigenfaces, and the comparison that skips the
+  leading components in the main pipeline. These three configurations
+  directly address how dimensionality reduction and the choice of
+  directions affect recognition.
+
+Variance and recognition
+  In the final experiment, the 90%, 95%, and 99% variance rules
+  gave the same clean test accuracy while using 62, 111, and 222
+  components. Standard eigenfaces used 40 CV-selected components and
+  classified 73 of 80 clean photos correctly. Skipping the first three
+  PCs and retaining the next 30 also classified 73 correctly. At lighting
+  strength 0.3, the two models correctly classified 13 and 67 photos,
+  respectively. The leading three components accounted for about 45%
+  of centered variance in the full development fit. This makes high
+  explained variance a useful reconstruction measure and motivates
+  checking directly which directions help recognition under lighting
+  changes. The lighting comparison used two different CV-selected
+  ranks, so component interpretation remains a separate experiment.
+
+
+6. VERIFICATION, SOURCES, AND OPEN WORK
+========================================
+
+Verification run after the cleanup
+  tests/test_verification.py
+    Known singular values and rank-k error bounds, orthogonality,
+    Gram recovery on tall and wide matrices, scikit-learn PCA and
+    Euclidean 1-NN comparisons, randomized SVD on a slow-decay
+    spectrum, and leakage and input edge cases.
+  tests/test_m4_m5.py
+    First-fold PCA reuse, expected training rows, model bundle and
+    held-out photo consistency, no refitting during robustness, clean
+    scores reused at zero for both curves, and montage generation.
+  tests/test_training_sample_count.py
+    Balanced and nested subsets, reproducible shuffling, fold isolation,
+    one PCA fit per subset, fresh classifiers, rank limits, and score
+    aggregation.
+
+  tests/test_m6_and_scaling.py
+    ANOVA eta^2 extremes, image descriptors and component diagnostics,
+    M6 misclassification checks without PCA refit, matched-k repeated CV,
+    and small-matrix scaling benchmark checks.
+
+  All four checks passed. The experiment commands that regenerated
+  the result files and figures were, in order:
+
+    python3 scripts/02_run_m1_to_m4.py
+    python3 scripts/03_run_m5_m6_template.py
+    python3 scripts/04_training_sample_count.py
+    python3 scripts/05_run_m6_analysis.py
+    python3 scripts/06_run_scaling_experiment.py --sample-source lfw
+
+  Recorded environment for the current result JSONs: Python 3.9.6,
+  NumPy 2.0.2, SciPy 1.13.1, scikit-learn 1.6.1 (macOS-15.6.1-arm64,
+  10-core Apple Silicon). The M4 model pickle is a generated local file.
+  Run M1–M4 to rebuild it before M5 and M6.
+
+Primary sources for these notes
+  Current tables:
+    results/m1_m4_olivetti_summary.json
+    results/m5_olivetti_robustness.json
+    results/m5_olivetti_training_count.json
+    results/m6_olivetti_analysis.json
+    results/scaling_benchmark.json
+  Current figures:
+    figures/m2_mean_and_eigenfaces.png
+    figures/m3_variance_and_reconstruction.png
+    figures/m4_accuracy_vs_k.png
+    figures/m5_accuracy_vs_perturbation.png
+    figures/m5_perturbations.png
+    figures/m5_accuracy_vs_training_count.png
+    figures/m6_misclassifications.png
+    figures/m6_component_interpretation.png
+    figures/m6_matched_k_ablation.png
+    figures/scaling_benchmark.png
+  To recover the earlier tables, run git show a7b8e5f:<path> with the
+  same three result paths. The shorter first robustness sweep is in
+  6aaa11d:results/m5_olivetti_robustness.json.
+  Assignment reference: Computational Linear Algebra Project Handbook,
+  printed pages 1 (common deliverables), 10 (eigenfaces), and 22
+  (reporting checklist).
+
+
+7. M6 ANALYSIS & COMPUTATIONAL SCALING UPDATE (3 DECEMBER 2026)
+===============================================================
+
+Added src/m6_analysis.py, scripts/05_run_m6_analysis.py, src/scaling.py,
+scripts/06_run_scaling_experiment.py, and tests/test_m6_and_scaling.py.
+Also regenerated all M1–M6 and scaling outputs in one consistent environment:
+macOS-15.6.1-arm64 (10-core Apple Silicon), Python 3.9.6, NumPy 2.0.2,
+SciPy 1.13.1, scikit-learn 1.6.1. Added future-annotations imports to
+src/eigenfaces_plots.py and src/solver_benchmark.py and clarified the
+development-variance line labels in figures/m4_accuracy_vs_k.png. On 4 Dec,
+removed unused legacy code paths (whiten, cosine metric, NearestCentroidClassifier)
+and deduplicated the lighting/occlusion helpers into src/data.py.
+
+M6. Component interpretation (Development set, n=320)
+
+  PC   Var (%)   Identity eta^2 (%)   r_bright    r_LR     r_TB   r_std
+   1    23.81%               82.28%     +0.986  +0.252   -0.027  +0.297
+   2    13.13%               46.86%     +0.116  -0.942   -0.132  +0.212
+   3     8.37%               78.41%     +0.030  +0.079   +0.718  -0.545
+   4     5.07%               77.65%     +0.058  -0.078   +0.600  -0.314
+   5     3.69%               73.00%     +0.080  -0.026   -0.213  -0.199
+
+  - PC 1 aligns almost one-to-one with global image brightness (r = +0.99).
+    Its high eta^2 on clean Olivetti reflects studio brightness differences
+    between subjects, which hurts generalization when lighting shifts.
+  - PC 2 aligns with left-to-right lighting contrast (r = -0.94)
+    and has the lowest identity share among PC 1-11 (eta^2 = 46.9%, over half
+    within-subject variation; only weaker PCs 12, 19, and 20 fall lower).
+  - PC 3 aligns with top-to-bottom lighting contrast (r = +0.72). By PC 6+,
+    correlations with the three brightness/shading proxies drop to |r| <= 0.10.
+
+M6. Clean & lighting misclassification overlap (80 held-out test photos)
+
+  - Clean test errors: Standard (k=40) makes 7/80 errors; Drop-3 (k=30)
+    makes 7/80 errors. 5 errors are shared (test indices 14, 23, 38, 66, 75,
+    driven by head rotation, expression, or framing shifts); 2 are fixed by
+    Drop-3 (indices 8 and 61, where test #8 has strong side lighting); 2
+    appear only in Drop-3 (indices 18 and 65, with very close margins).
+  - Under lighting ramp 0.30: Standard makes 67/80 errors vs. Drop-3 13/80
+    errors (56 rescued by Drop-3, 2 broken, 11 shared).
+
+M6. Matched-k repeated development CV ablation (5 seeds x 4 folds = 20 folds)
+
+  Condition              k   drop=0   drop=1   drop=2   drop=3   drop=5
+  Clean (%)             30    90.69    89.50    92.19    90.25    86.75
+  Clean (%)             40    91.06    89.25    92.19    90.06    87.88
+  Lighting 0.30 (%)     30    18.19    13.06    77.88    77.19    81.19
+  Lighting 0.30 (%)     40    18.81    13.69    80.06    79.25    82.87
+  Eye occlusion 0.2 (%) 30    14.81    22.44    22.56    21.56    16.31
+  Eye occlusion 0.2 (%) 40    16.19    23.63    25.19    23.37    18.25
+
+  Holding k fixed confirms that the lighting gain is specifically caused by
+  removing PC 2 (the r=-0.94 left-right lighting mode): skipping PC 1 alone
+  gives 13.7% (k=40), while skipping PC 1-2 jumps immediately to 80.1%.
+  By contrast, skipping leading PCs does not repair eye-band occlusion
+  because local feature removal corrupts coordinates across the spectrum.
+
+Computational scaling benchmark (median of 3 fits, k=50, p=10, q=2)
+
+  Resolution scaling (n=320 Olivetti dev faces, d >> n regime):
+    Res         d   Direct(ms)  Gram(ms)  Rand(ms)  Sklearn(ms)  Rand excess
+    32x32    1024        21.39      8.95      7.70        88.11      +0.00271
+    64x64    4096       111.26     17.67     24.48       476.13      +0.00292
+    96x96    9216       113.79     33.22     48.21       453.99      +0.00253
+    128x128 16384       187.62     60.84     80.63       808.40      +0.00254
+    160x160 25600       295.40     85.74    120.83      1247.79      +0.00248
+
+  Sample-count scaling (real LFW 62x47, d=2,914, crossing n = d):
+    n       d   Direct(ms)  Gram(ms)  Rand(ms)  Sklearn(ms)  Rand excess  Gram orth
+    120  2914        13.40      4.08     12.76        45.06     +0.00307   1.69e-14
+    240  2914        42.69      9.29     27.97       118.42     +0.00345   9.19e-15
+    500  2914        86.30     29.89     20.67       322.16     +0.00317   2.74e-14
+   1000  2914       207.28     99.84     28.94       860.81     +0.00288   2.79e-14
+   2000  2914      1678.19    553.93     47.21      5200.04     +0.00271   1.01e-14
+   3500  2914      4882.61   2482.31     72.30     12799.60     +0.00293   7.87e-15
+
+  Memory at n=3,500, d=2,914 (traced peak Python allocation / analytical):
+    direct_svd:       363.16 MiB traced / 220.41 MiB analytical
+    gram_svd:         492.78 MiB traced / 207.38 MiB analytical
+    randomized_svd:   155.71 MiB traced /  83.68 MiB analytical
+    sklearn_pca_full: 492.86 MiB traced / 220.41 MiB analytical
+    (Process OS high-water RSS reached 1599.28 MiB over the whole benchmark.)
+
+  Regime crossover: Gram snapshot SVD is the fastest full-spectrum solver at
+  every resolution and fastest overall from 64x64 upward (at 32x32, rank-50
+  randomized SVD is 7.7 vs. 9.0 ms). On LFW, randomized SVD overtakes exact
+  solvers between n = 240 and n = 500, taking 72.3 ms at n = 3,500 vs. 4.88 s
+  for direct full SVD (67.5x median ratio, spread 50-79x) and 12.80 s for
+  scikit-learn full SVD (different BLAS: OpenBLAS vs. Accelerate), with 2.3x
+  lower traced peak memory than direct SVD (3.2x vs. scikit-learn), +0.29 pp
+  excess relative Frobenius error, and orthogonality defect 4.6e-15.
+
+Final status
+  - Synthetic ill-conditioning kappa-sweep added (results/gram_conditioning_sweep.json)
+    confirming O(eps * kappa^2) orthogonality loss for Gram SVD vs. ~3e-15 for direct SVD.
+  - 12-page report and visual project slides finalized and verified against all JSONs.

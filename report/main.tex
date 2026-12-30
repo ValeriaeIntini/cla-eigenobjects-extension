@@ -1,0 +1,1191 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1.80cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{placeins}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\bottomfraction}{0.95}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.85}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!50!black,
+    citecolor=blue!50!black,
+    urlcolor=blue!50!black
+}
+
+\title{Face Recognition with Eigenfaces:\\
+Principal Component Structure, Robustness, and Large-Scale SVD Scaling}
+
+\author{
+    Beybin \c{C}i\c{c}ek (\texttt{s351818}) \and
+    Paolo Pusterla (\texttt{s348798}) \and
+    Valeria Intini (\texttt{s338570})\\[4pt]
+    \small Politecnico di Torino -- Computational Linear Algebra for Large-Scale Problems (02TWYYH / 02TWYWS)\\
+    \small Project 8 -- A.Y. 2026/27
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+    Eigenfaces represent facial images in a low-dimensional linear subspace obtained through Principal Component Analysis (PCA) and the Singular Value Decomposition (SVD). Since PCA maximizes total variance rather than class separability, its leading components may capture illumination changes that are detrimental to recognition.
+
+On the Olivetti Faces dataset, representations using 30–40 eigenfaces achieve 91.25% test accuracy, compared with 92.50% for matching in the original 4,096-dimensional pixel space. Under a synthetic horizontal illumination shift, standard Eigenfaces accuracy decreases to 16.25%, whereas discarding the first three components preserves 83.75% accuracy. Individual-component ablation identifies PC2 as the dominant source of this sensitivity: its exclusion increases development cross-validation accuracy under illumination from 18.81% to 84.13%. A geometric analysis further shows that approximately 80% of the unclipped lighting perturbation energy lies along this direction.
+
+Computational scaling experiments on up to 3,500 LFW images show that Gram-matrix SVD is efficient for well-conditioned tall matrices, while rank-50 randomized SVD substantially reduces computational cost compared with full-decomposition methods, with only a marginal increase in reconstruction error.
+\end{abstract}
+
+\section{Introduction and Research Question}
+
+When represented as vectors of pixel intensities, facial images belong to a
+high-dimensional space in which many directions may be redundant or irrelevant
+to recognition. The Eigenfaces method~\cite{TurkPentland1991} addresses this problem through
+Principal Component Analysis (PCA), using the Singular Value Decomposition
+(SVD) to construct a low-dimensional orthogonal representation of facial images.
+
+However, since PCA is an unsupervised method that maximizes captured variance,
+it does not explicitly distinguish between identity-related features and other
+sources of variation, such as illumination, facial expression, and pose.
+Consequently, the directions that contribute most to image reconstruction are
+not necessarily the most informative for recognition.
+
+This motivates the central research question:
+
+\begin{quote}
+    \emph{How many principal components are needed for accurate face
+    recognition, and how does the nature of the retained components influence
+    recognition robustness?}
+\end{quote}
+
+To address this question, we investigate three complementary aspects on the
+Olivetti Faces dataset~\cite{SamariaHarter1994}: the relationship between explained variance,
+reconstruction error, and recognition accuracy; the sensitivity of Eigenfaces
+to illumination, occlusion, and training-set size; and the geometric
+interpretation of individual principal components through image statistics and
+controlled ablation experiments.
+
+From a computational perspective, we also compare direct, Gram-matrix, and
+randomized SVD in terms of numerical accuracy, stability, runtime, and memory
+requirements, using different image resolutions and increasing sample sizes
+from the Labeled Faces in the Wild dataset~\cite{Huang2007LFW}.
+
+\section{Mathematical Model}
+
+\subsection{Centering, Compact SVD, and Subspace Projection}
+
+Each grayscale facial image of resolution $h \times w$ is 
+represented as a vector $x_i \in \mathbb{R}^d$, where $d = hw$.
+Given $n$ training images, we construct the data matrix
+
+\[
+A = [x_1, \ldots, x_n] \in \mathbb{R}^{d \times n}.
+\]
+
+The empirical mean face and the centered data matrix are defined as
+
+\begin{equation}
+    \mu = \frac{1}{n}\sum_{i=1}^{n} x_i,
+    \qquad
+    A_c = A - \mu \mathbf{1}_n^T.
+    \label{eq:centering}
+\end{equation}
+
+Since $A_c\mathbf{1}_n = 0$, centering implies that
+$\operatorname{rank}(A_c) \leq \min(d,n-1)$.
+
+The compact Singular Value Decomposition is
+
+\begin{equation}
+    A_c = U\Sigma V^T,
+    \label{eq:svd}
+\end{equation}
+
+where $m = \min(d,n)$,
+
+\[
+U \in \mathbb{R}^{d \times m},
+\qquad
+V \in \mathbb{R}^{n \times m},
+\]
+
+with $U^TU = V^TV = I_m$, and
+
+\[
+\Sigma = \operatorname{diag}(\sigma_1,\ldots,\sigma_m),
+\qquad
+\sigma_1 \geq \cdots \geq \sigma_m \geq 0.
+\]
+
+The empirical covariance matrix can therefore be expressed as
+
+\begin{equation}
+    S = \frac{1}{n-1}A_cA_c^T
+      = \frac{1}{n-1}U\Sigma^2U^T.
+    \label{eq:covariance}
+\end{equation}
+
+Consequently, the left singular vectors $u_j$ are the principal
+directions, referred to as \emph{eigenfaces}, with associated 
+variances
+
+\[
+\lambda_j = \frac{\sigma_j^2}{n-1}.
+\]
+
+Let $\mathcal{J}$ denote a set of $k$ retained component indices
+and $U_{\mathcal{J}} \in \mathbb{R}^{d \times k}$ the corresponding
+eigenface basis. Any image $x$ can be projected and reconstructed as
+
+\begin{equation}
+    \begin{aligned}
+        z(x) &= U_{\mathcal{J}}^T(x-\mu), \\
+        \hat{x} &= \mu + U_{\mathcal{J}}z(x).
+    \end{aligned}
+    \label{eq:projection_reconstruction}
+\end{equation}
+
+The matrix
+
+\[
+P_{\mathcal{J}} = U_{\mathcal{J}}U_{\mathcal{J}}^T
+\]
+
+defines the orthogonal projector onto the retained subspace.
+
+Standard Eigenfaces retain the first $k$ components, while 
+alternative configurations exclude selected directions to 
+investigate their contribution to recognition robustness.
+
+\subsection{Reconstruction Optimality and Classification}
+
+By the Eckart--Young--Mirsky theorem, the truncated SVD
+
+\[
+A_{c,k} = U_k\Sigma_k V_k^T
+\]
+
+provides an optimal rank-$k$ approximation of $A_c$ in both 
+the spectral and Frobenius norms:
+
+\begin{equation}
+    \|A_c - A_{c,k}\|_2 = \sigma_{k+1},
+    \qquad
+    \|A_c - A_{c,k}\|_F =
+    \sqrt{\sum_{j=k+1}^{m}\sigma_j^2}.
+    \label{eq:eym_errors}
+\end{equation}
+
+The cumulative explained variance is defined as
+
+\begin{equation}
+    R(k) =
+    \frac{\sum_{j=1}^{k}\sigma_j^2}
+         {\sum_{j=1}^{m}\sigma_j^2},
+    \label{eq:explained_variance}
+\end{equation}
+
+which yields the relative Frobenius reconstruction error
+
+\begin{equation}
+    \frac{\|A_c-A_{c,k}\|_F}{\|A_c\|_F}
+    = \sqrt{1-R(k)}.
+    \label{eq:relative_reconstruction_error}
+\end{equation}
+
+While the leading $k$ principal components are optimal for 
+reconstruction, this optimality does not necessarily extend 
+to recognition tasks.
+
+Classification is performed using a Euclidean nearest-neighbor
+classifier in the projected coordinate space:
+
+\begin{equation}
+    \hat{y}(x) = y_{i^*},
+    \qquad
+    i^* = \arg\min_{1 \leq i \leq n}
+    \|z(x)-z(x_i)\|_2.
+    \label{eq:nearest_neighbor}
+\end{equation}
+
+The effectiveness of recognition therefore depends not only on 
+the dimensionality of the retained subspace, but also on the 
+nature of the variation preserved within it.
+
+\section{Algorithms, Conditioning, and Verification}
+
+Computing the eigenface basis requires extracting the left
+singular vectors of the centered data matrix
+$A_c \in \mathbb{R}^{d \times n}$. We compare two approaches:
+direct compact SVD and Gram-matrix SVD.
+
+\subsection{Direct and Gram-Matrix SVD}
+
+The direct approach computes the compact factorization
+$A_c=U\Sigma V^T$ using NumPy's LAPACK-based SVD implementation,
+providing a numerically stable reference.
+
+The Gram-matrix approach exploits the relationship between
+the singular value decomposition and a smaller symmetric
+eigenvalue problem.
+
+When $d \geq n$, we construct
+
+\[
+G=A_c^TA_c=V\Sigma^2V^T,
+\qquad G\in\mathbb{R}^{n \times n}.
+\]
+
+Given an eigenpair $(\gamma_j,v_j)$ of $G$ with
+$\gamma_j>0$, the corresponding singular value and
+left singular vector are recovered as
+
+\begin{equation}
+    \sigma_j=\sqrt{\gamma_j},
+    \qquad
+    u_j=\frac{A_cv_j}{\sigma_j}.
+    \label{eq:gram_recovery}
+\end{equation}
+
+When $d<n$, we instead construct
+$G=A_cA_c^T\in\mathbb{R}^{d\times d}$, whose eigenvectors
+directly provide the left singular vectors. The corresponding
+right singular vectors are recovered through
+
+\[
+v_j=\frac{A_c^Tu_j}{\sigma_j}.
+\]
+
+In both cases, the eigendecomposition is performed on a
+matrix of dimension $m=\min(d,n)$. Eigenvalues satisfying
+$\gamma_j\leq 10^{-12}\gamma_1$ are discarded to avoid
+recovering singular vectors associated with numerically
+negligible singular values.
+
+\subsection{Computational Cost and Numerical Stability}
+
+The direct compact SVD requires $\mathcal{O}(dnm)$ operations.
+The Gram-matrix approach requires $\mathcal{O}(dnm)$ operations
+to construct the Gram matrix and recover the singular vectors,
+together with $\mathcal{O}(m^3)$ operations for the symmetric
+eigendecomposition.
+
+Both methods therefore have the same leading asymptotic
+time complexity, namely $\mathcal{O}(dn^2)$ when $d\geq n$
+and $\mathcal{O}(nd^2)$ when $d<n$. Their practical runtimes
+may nevertheless differ because of the underlying numerical
+operations and library implementations.
+
+The main drawback of the Gram-matrix approach is its
+numerical sensitivity. Considering the nonzero singular
+spectrum of $A_c$, forming the Gram matrix squares the
+effective spectral condition number:
+
+\begin{equation}
+    \kappa_{\mathrm{eff}}(G)
+    =\kappa_{\mathrm{eff}}(A_c)^2.
+    \label{eq:gram_conditioning}
+\end{equation}
+
+Since $\sigma_j=\sqrt{\gamma_j}$, a first-order perturbation
+analysis gives
+
+\[
+\frac{|\Delta\sigma_j|}{\sigma_j}
+\approx
+\frac{|\Delta\gamma_j|}{2\gamma_j}.
+\]
+
+Consequently, errors in the smaller Gram eigenvalues may
+produce large relative errors in the corresponding singular
+values. Recovering singular vectors through division by
+$\sigma_j$ can further amplify numerical inaccuracies.
+
+The eigenvalue threshold mitigates this effect by discarding
+numerically negligible modes, although genuine components
+may also be lost for severely ill-conditioned matrices.
+
+\subsection{Verification}
+
+The implementations are verified using synthetic matrices
+with known singular spectra and comparisons against
+scikit-learn PCA.
+
+Numerical accuracy is assessed through singular-value
+errors, rank-$k$ reconstruction errors, and the
+orthogonality defect
+
+\begin{equation}
+    E_{\mathrm{orth}}
+    = \|I_k-U_k^TU_k\|_2.
+    \label{eq:orthogonality_defect}
+\end{equation}
+
+Additionally, synthetic matrices with increasingly
+ill-conditioned singular spectra are used to investigate
+the numerical limitations of Gram-matrix SVD.
+
+These experiments complement runtime and memory measurements,
+allowing computational efficiency to be evaluated together
+with numerical accuracy and stability.
+% \paragraph{Randomized SVD CONSIDER REMOVING ALTOGETHER.}
+% Implements Halko--Martinsson--Tropp Algorithms~4.4 and~5.1~\cite{HalkoMartinssonTropp2011} with oversampling $p = 10$ ($\ell = k + p$) and $q = 2$ power iterations: (1) draw a Gaussian test matrix $\Omega \in \mathbb{R}^{n \times \ell}$, form $Y = A_c \Omega$, and take its reduced QR factor $Q$; (2) repeat $q$ times: compute $Z = A_c^T Q$, orthonormalize via QR to $Q_z$, form $Y = A_c Q_z$, and orthonormalize via QR to $Q$; (3) project $B = Q^T A_c \in \mathbb{R}^{\ell \times n}$, take the compact SVD $B = \tilde{U}\Sigma V^T$, and set $U = Q\tilde{U}$. Reorthogonalization after each product prevents floating-point drift during power iteration. For fixed $k$, both time and memory scale linearly in $d$ and $n$.
+
+% \paragraph{Verification and numerical difficult case.}
+% Pairwise Euclidean distances for 1-NN are computed via $\|a - b\|_2^2 = \|a\|_2^2 + \|b\|_2^2 - 2a^T b$, clamping small negative rounding errors to zero. Validation tests verify: exact singular value and Eckart--Young error recovery to $10^{-12}$ for the direct solver on synthetic matrices with known decompositions ($\kappa < 500$); singular-value and reconstruction agreement among all three solvers and a standard library implementation; orthogonality defect $\|I_k - U_k^T U_k\|_2 < 10^{-11}$ on well-conditioned tall ($d \ge n$) and wide ($d < n$) matrices; improving randomized reconstruction error as power iterations $q$ increase; and strict isolation between training and test matrices during projection and stress testing.
+
+% As a numerical difficult case, Table~\ref{tab:kappa} compares direct and Gram-matrix SVD on synthetic zero-mean matrices ($d=200$, $n=40$, $39$ active modes) with geometric singular-value decay from $1$ to $1/\kappa$. Direct SVD keeps orthogonality near $3 \times 10^{-15}$ throughout, whereas Gram SVD loses roughly four digits of orthogonality each time $\kappa$ increases by $10^2$, reaching $3.3 \times 10^{-5}$ at $\kappa = 10^6$, and drops $10$ genuine tail modes at $\kappa = 10^8$ once $\sigma_j/\sigma_1 \le 10^{-6}$.
+
+\section{Experimental Design}
+
+\subsection{Dataset and Evaluation Protocol}
+
+Recognition experiments are conducted on the Olivetti Faces
+dataset, consisting of 400 grayscale images of resolution
+$64\times64$, with 10 images for each of 40 subjects.
+
+A stratified split reserves 320 images for development and
+80 images for testing. Model selection is performed using
+four-fold stratified cross-validation on the development
+set, with 240 training and 80 validation images per fold
+(Figure~\ref{fig:dataset_split}).
+
+\begin{figure}[htbp]
+    \centering
+    
+    \begin{tikzpicture}[
+        font=\small,
+        block/.style={
+            draw=black!60,
+            rounded corners=3pt,
+            align=center,
+            text width=4.5cm,
+            minimum height=0.9cm,
+            inner sep=6pt
+        },
+        arrow/.style={
+            -{Stealth[length=2mm]},
+            thick,
+            draw=black!65
+        }
+    ]
+    
+    % Dataset
+    \node[block, fill=gray!8, text width=6cm] (dataset) at (0,0) {
+        \textbf{Olivetti Faces}\\
+        400 images -- 40 subjects
+    };
+    
+    % Development and test sets
+    \node[block, fill=green!10] (dev) at (-3.25,-1.65) {
+        \textbf{Development set (80\%)}\\
+        320 images -- 8 per subject
+    };
+    
+    \node[block, fill=blue!10] (test) at (3.25,-1.65) {
+        \textbf{Test set (20\%)}\\
+        80 images -- 2 per subject
+    };
+    
+    % Cross-validation
+    \node[block] (cv) at (-3.25,-3.4) {
+        \textbf{4-fold stratified CV}\\
+        240 training / 80 validation\\
+        Selection of $k$
+    };
+    
+    % Final model
+    \node[block, fill=green!10] (model) at (-3.25,-5.25) {
+        \textbf{Final model}\\
+        Refit on 320 development images
+    };
+    
+    % Test evaluation
+    \node[block, fill=blue!10] (evaluation) at (3.25,-5.25) {
+        \textbf{Final evaluation}\\
+        Clean recognition and robustness\\
+        No model refitting
+    };
+    
+    % Connections
+    \draw[arrow] (dataset.south) -- ++(0,-0.25)
+        -| (dev.north);
+    
+    \draw[arrow] (dataset.south) -- ++(0,-0.25)
+        -| (test.north);
+    
+    \draw[arrow] (dev.south) -- (cv.north);
+    \draw[arrow] (cv.south) -- (model.north);
+    \draw[arrow] (test.south) -- (evaluation.north);
+    
+    \draw[arrow] (model.east) --
+        node[above, font=\scriptsize] {Fitted model}
+        (evaluation.west);
+    
+    \end{tikzpicture}
+    
+    \caption{Experimental evaluation protocol. Model fitting, rank selection and component ablation are performed on the development data. The final fitted recognition models are evaluated on the reserved test set.}
+    \label{fig:dataset_split}
+    
+    \end{figure}
+
+The mean face and eigenface basis are computed exclusively
+from the training images. After selecting the retained
+dimension $k$, the final models are refitted on the entire
+development set and evaluated on the reserved test set.
+
+\FloatBarrier
+
+\subsection{Reconstruction and Recognition}
+
+Reconstruction quality is evaluated through cumulative
+explained variance and relative Frobenius reconstruction
+error using the first development fold.
+
+Recognition accuracy is investigated across different
+subspace dimensions for standard Eigenfaces and the
+variant excluding the first three principal components.
+The selected configurations are compared with raw-pixel
+nearest-neighbor classification and dimensionalities
+determined through explained-variance thresholds.
+
+Robustness is assessed by applying synthetic horizontal
+illumination shifts and eye-band occlusions to the test
+images without retraining the models.
+
+The influence of training-set size is investigated
+separately through repeated development-set
+cross-validation, using nested subsets containing
+between two and six training images per subject.
+
+\subsection{Principal Component Analysis and Ablation}
+
+To investigate the information captured by individual
+eigenfaces, principal component scores are correlated
+with three image descriptors: global brightness,
+left--right intensity contrast, and top--bottom
+intensity contrast.
+
+We additionally compute the between-subject variance
+share as a descriptive measure of the association
+between principal component scores and subject identity.
+
+Controlled ablation experiments are performed through
+repeated cross-validation on the development set.
+The retained dimension is fixed while selected leading components are excluded, allowing the
+effect of component selection to be distinguished
+from dimensionality reduction.
+
+Finally, representative test-set misclassifications
+are inspected to illustrate the limitations of
+pixel-space recognition.
+
+\subsection{Computational Scaling}
+
+Direct and Gram-matrix SVD are compared under two
+computational regimes: increasing image resolution
+at fixed sample size, using resampled Olivetti images,
+and increasing sample size at fixed image resolution,
+using the Labeled Faces in the Wild dataset.
+
+Runtime, memory consumption, rank-$k$ reconstruction
+error, and orthogonality defect are recorded to compare
+computational efficiency and numerical accuracy.
+
+Synthetic ill-conditioned matrices are additionally
+used to investigate the sensitivity of Gram-matrix SVD
+to small singular values.
+
+The complete experimental parameters, random seeds,
+and computational environment are reported in
+Appendix~\ref{app:repro}.
+
+% \paragraph{Dataset and splitting protocol.}
+% Recognition experiments use Olivetti Faces (AT\&T/ORL)~\cite{SamariaHarter1994}: $400$ aligned $64 \times 64$ grayscale portraits ($40$ subjects, $10$ photos each). A stratified $80/20$ split reserves $80$ test photos ($2$ per subject) and leaves $320$ development photos ($8$ per subject) for four-fold stratified cross-validation (CV; $240$ training and $80$ validation images per fold). No basis, model, or hyperparameter in the final pipeline is fitted or selected on the test split (earlier exploratory evaluations on this split are disclosed in Section~\ref{sec:limits}).
+
+% Basis visualization and reconstruction curves use the first CV fold so validation reconstruction remains out of sample. For clean classification, four-fold CV selects $k$ across a grid from $2$ to $150$ (breaking ties toward smaller $k$) for two models: \emph{Standard Eigenfaces} ($s = 0$) and \emph{Drop top 3 PCs} ($s = 3$, following the standard illumination-removal heuristic~\cite{Belhumeur1997Fisherfaces}). Once $k^*$ is fixed, a single PCA basis and both 1-NN classifiers are refitted on all $320$ development photos, saved, and scored on the $80$ test photos alongside raw-pixel 1-NN and development variance-retention rules ($80\%$, $90\%$, $95\%$, and $99\%$).
+
+% \paragraph{Robustness stress tests.}
+% Without refitting, the saved models are evaluated on the $80$ test photos under two controlled perturbations of increasing severity: (a) a horizontal lighting ramp that adds a linear gradient from $-\alpha$ on the left edge to $+\alpha$ on the right edge (clipped to $[0,1]$), and (b) a black horizontal bar centered over the eyes covering a fraction $f$ of image height. To measure sample-size sensitivity, we run repeated four-fold CV ($5$ seeds $\times$ $4$ folds $= 20$ fold scores per count) on nested development subsets of $2$ to $6$ photos per subject, refitting PCA and classifiers fresh on each subset.
+
+% \paragraph{Component diagnostics and error inspection.}
+% On all $320$ development photos, we correlate scores of PCs~1--20 against four image statistics: mean brightness, left--right intensity contrast, top--bottom intensity contrast, and pixel intensity standard deviation (noting that correlation signs follow the arbitrary sign convention of $U$, so we interpret magnitudes $|r|$ alongside signs). We pair these correlations with ANOVA $\eta_j^2$. Because the two saved models use different cross-validated ranks ($k = 40$ vs.\ $30$), we also run a matched-$k$ repeated four-fold CV ablation on development data at fixed $k \in \{30, 40\}$ while dropping $s \in \{0, 1, 2, 3, 5\}$ leading components. Finally, we inspect all clean test misclassifications.
+
+% \paragraph{Computational scaling.}
+% At target rank $k = 50$, we benchmark our three SVD solvers against a standard library full-SVD PCA implementation along two axes: (1) resolution scaling on the $320$ Olivetti development photos resampled via bilinear interpolation from $32 \times 32$ to $160 \times 160$ ($d = 1{,}024$ to $25{,}600$), and (2) sample-count scaling on nested random subsets of real funneled grayscale crops from LFW~\cite{Huang2007LFW} ($62 \times 47$, $d = 2{,}914$) from $n = 120$ to $3{,}500$, crossing $n = d$. Exact grids, seeds, hardware, software versions, BLAS backends, and memory accounting appear in Appendix~\ref{app:repro}.
+
+\section{Results}
+
+\subsection{Eigenface Basis, Spectral Decay, and Reconstruction}
+
+The singular spectrum exhibits a steep initial decay followed
+by a substantially slower tail. On the first cross-validation
+training fold, the first three principal components capture
+46.1\% of the total variance, while retaining 80\% and 95\%
+requires 24 and 95 components, respectively.
+
+The leading eigenfaces, shown in
+Figure~\ref{fig:m2}, capture broad intensity patterns (overall brightness, side-to-side shading and vertical contrast),
+whereas subsequent components represent progressively finer
+facial details (brow shape, nose and jawline).
+
+As shown in Figure~\ref{fig:m3}, increasing the
+retained dimension improves reconstruction quality on both
+training and validation images. However, increasing $k$ from
+60 to 200 reduces the validation relative Frobenius error
+from 0.434 to 0.344, while the training error reaches 0.069
+at $k=200$.
+
+This highlights diminishing returns in out-of-sample
+reconstruction quality as additional components are retained.
+
+% \subsection{Eigenface Basis, Spectral Decay, and Reconstruction}
+
+% Nearly half of total pixel variance concentrates in just the first three principal directions ($46.1\%$ on the first training fold; $45.3\%$ across all $320$ development photos). Visually (Figure~\ref{fig:m2}), the mean face captures shared frontal alignment, while the leading three eigenfaces act primarily as broad illumination templates: uniform brightness (EF~1), side-to-side shading (EF~2), and vertical contrast (EF~3), with high-contrast eyeglass frames already visible in EF~1 and EF~3. Finer anatomical details such as brow shape, nose bridge, and jawline contour become prominent from EF~4 onward.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figures/m2_mean_and_eigenfaces.png}
+    \caption{Mean face and top six eigenfaces fitted on the first CV fold (240 training photos). EF~1--3 capture broad brightness and shading patterns (with eyeglass frames also visible in EF~1 and EF~3), while finer facial contours emerge from EF~4 onward.}
+    \label{fig:m2}
+\end{figure}
+
+% After this steep opening drop, singular values decay along a long tail (Figure~\ref{fig:m3}): reaching $80\%$, $90\%$, and $95\%$ of first-fold training variance requires $24$, $55$, and $95$ components. Training relative Frobenius error falls steadily down to $0.069$ at $k = 200$, whereas out-of-sample validation error improves rapidly up to $k \approx 60$ ($0.434$) and then declines much more gradually to $0.344$ at $k = 200$. The validation portraits mirror this trend: coarse structure appears by $k = 15$, subject identity becomes recognizable between $k = 30$ and $60$, and adding further components mostly sharpens fine texture.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figures/m3_variance_and_reconstruction.png}
+    \caption{Singular-value decay, cumulative explained variance, training vs.\ validation relative Frobenius error, and sample validation reconstructions across increasing rank $k$.}
+    \label{fig:m3}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Clean Recognition and Rank Selection}
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{Clean recognition accuracy on the 80 test images.
+    One correctly classified image corresponds to 1.25 percentage
+    points.}
+    \label{tab:recognition}
+    
+    \begin{tabular}{lrrr}
+    \toprule
+    \textbf{Method} &
+    \textbf{Dimension} &
+    \textbf{Correct} &
+    \textbf{Accuracy} \\
+    \midrule
+    Raw pixels           & 4096 & 74/80 & 92.50\% \\
+    Standard Eigenfaces  & 40   & 73/80 & 91.25\% \\
+    Drop-3 Eigenfaces    & 30   & 73/80 & 91.25\% \\
+    \midrule
+    80\% variance        & 26   & 73/80 & 91.25\% \\
+    90\% variance        & 62   & 74/80 & 92.50\% \\
+    95\% variance        & 111  & 74/80 & 92.50\% \\
+    99\% variance        & 222  & 74/80 & 92.50\% \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+
+As shown in Figure~\ref{fig:m4}, cross-validation
+accuracy increases rapidly up to approximately 30--40 retained
+components, after which performance remains relatively stable.
+
+The selected standard Eigenfaces and Drop-3 configurations,
+using 40 and 30 components respectively, both achieve 91.25\%
+test accuracy (73/80 images). Raw-pixel classification achieves
+92.50\% (74/80 images), despite operating in the original
+4,096-dimensional space.
+
+The variance-based configurations in Table~\ref{tab:recognition}
+further illustrate the distinction between reconstruction and
+recognition. Increasing the explained-variance threshold from
+90\% to 99\% requires increasing the retained dimension from
+62 to 222, without changing any test predictions.
+
+These results indicate that accurate recognition can be achieved
+with a substantially reduced representation, and that retaining
+additional variance does not necessarily improve classification.
+
+% \subsection{Clean Recognition and Rank Selection}
+
+% Identity recognition saturates far earlier than pixel reconstruction. As Figure~\ref{fig:m4} and Table~\ref{tab:m4} show, four-fold CV accuracy rises sharply up to $k = 30$--$40$ and then levels off into a wide plateau. On the $80$ clean test photos, both CV-selected models score $91.25\%$ ($73/80$, $95\%$ Wilson confidence interval $[83.0\%, 95.7\%]$), just one image below full $4{,}096$-pixel matching ($74/80$, $92.50\%$, CI $[84.6\%, 96.5\%]$) while compressing each face by more than $100\times$.
+
+% \begin{table}[htbp]
+% \centering
+% \small
+% \caption{Clean recognition on Olivetti Faces (80 test photos; 1 photo $= 1.25\%$). Ninety-five percent Wilson intervals are $[83.0\%, 95.7\%]$ for $73/80$ and $[84.6\%, 96.5\%]$ for $74/80$.}
+% \label{tab:m4}
+% \begin{tabular}{lcccc}
+% \toprule
+% Method & Retained $k$ & 4-Fold Dev CV & Test Accuracy & Correct \\
+% \midrule
+% Raw-pixel Euclidean 1-NN & 4,096 & 90.31\% & 92.50\% & 74 / 80 \\
+% Variance rule (80\% dev var) & 26 & -- & 91.25\% & 73 / 80 \\
+% Variance rule (90\% / 95\% / 99\%) & 62 / 111 / 222 & -- & 92.50\% & 74 / 80 \\
+% Standard Eigenfaces 1-NN (CV) & 40 & 91.56\% & 91.25\% & 73 / 80 \\
+% Drop top 3 PCs 1-NN (CV) & 30 & 90.62\% & 91.25\% & 73 / 80 \\
+% \bottomrule
+% \end{tabular}
+% \end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.70\textwidth]{figures/m4_accuracy_vs_k.png}
+    \caption{Four-fold development CV accuracy vs.\ retained rank $k$ for standard Eigenfaces and the Drop-3 model, with vertical markers for development variance thresholds.}
+    \label{fig:m4}
+\end{figure}
+
+% Comparing the variance-rule rows against CV selection shows that explained variance is an inefficient guide rather than a harmful one on clean faces. The $90\%$, $95\%$, and $99\%$ rules each score $74/80$, one photo above both CV models (well within sampling uncertainty for $80$ test images). What high variance rules cost is dimensionality: moving from $90\%$ to $99\%$ variance expands the basis by $3.6\times$ ($62$ to $222$ components) without altering a single prediction. Skipping the top three components also matches standard Eigenfaces on clean test photos while using a smaller subspace ($k = 30$ vs.\ $40$).
+
+\FloatBarrier
+
+\subsection{Robustness Under Lighting, Occlusion, and Limited Data}
+
+The robustness experiments in Figure~\ref{fig:m5_rob}
+reveal contrasting responses to global illumination changes
+and localized occlusion. Figure~\ref{fig:app_perturb} in
+Appendix~\ref{app:figures} shows examples of both perturbations.
+
+Under horizontal illumination perturbations, standard
+Eigenfaces exhibit a rapid decline in recognition accuracy.
+At perturbation strength $\alpha=0.3$, the standard model
+achieves 16.25\% accuracy, whereas excluding the first three
+principal components preserves 83.75\% accuracy.
+
+In contrast, eye-band occlusion severely degrades both
+configurations. When 20\% of the image height is occluded,
+recognition accuracy decreases to 11.25\% and 20.00\%
+for the standard and Drop-3 models, respectively.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.78\linewidth]{figures/m5_accuracy_vs_perturbation.png}
+    \caption{Test accuracy under horizontal lighting (left) and eye-band occlusion (right), without refitting.}
+    \label{fig:m5_rob}
+\end{figure}
+
+The training-size experiment in
+Table~\ref{tab:training_count} shows a consistent improvement
+as more training images become available. Increasing the
+number of training images per subject from two to six
+raises mean cross-validation accuracy from 70.4\% to 91.1\%
+for standard Eigenfaces, with a comparable improvement
+for the Drop-3 configuration.
+
+% \subsection{Robustness Under Lighting, Occlusion, and Limited Data}
+
+% The two test-time perturbations produce opposite outcomes (Figure~\ref{fig:m5_rob}; visual examples in Appendix~\ref{app:figures}, Figure~\ref{fig:app_perturb}). Under horizontal lighting, standard Eigenfaces break down rapidly, falling from $91.25\%$ to $16.25\%$ ($13/80$, CI $[9.7\%, 25.8\%]$) at strength $\alpha = 0.3$ and near random chance beyond $0.4$. Skipping the first three components holds $83.75\%$ ($67/80$, CI $[74.2\%, 90.3\%]$) at $\alpha = 0.3$ (recovering $56$ of the $67$ lighting errors made by the standard model while introducing $2$ new ones) and still classifies half the test portraits correctly ($50.0\%$) at $\alpha = 0.5$.
+
+% \begin{figure}[htbp]
+%     \centering
+%     \begin{subfigure}{0.78\textwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{figures/m5_accuracy_vs_perturbation.png}
+%         \caption{Test accuracy under horizontal lighting (left) and eye-band occlusion (right), without refitting.}
+%     \end{subfigure}
+
+%     \medskip
+%     \begin{subfigure}{0.68\textwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{figures/m5_accuracy_vs_training_count.png}
+%         \caption{Validation accuracy by training photos per person.}
+%         \label{fig:training_count}
+%     \end{subfigure}
+%     \caption{M5 recognition accuracy under test-image perturbations and with different numbers of training photos.}
+%     \label{fig:m5_rob}
+% \end{figure}
+
+\begin{table}[htbp]
+    \centering
+    \small
+    
+    \caption{Mean validation accuracy (\%) and standard deviation
+    across five repetitions of four-fold stratified cross-validation
+    for increasing numbers of training images per subject.
+    The retained dimensions are kept fixed.}
+    \label{tab:training_count}
+    
+    \begin{tabular}{crr}
+    \toprule
+    \textbf{Images per subject} &
+    \textbf{Standard ($k=40$)} &
+    \textbf{Drop-3 ($k=30$)} \\
+    \midrule
+    2 & $70.44 \pm 3.86$ & $69.31 \pm 4.00$ \\
+    3 & $78.75 \pm 4.13$ & $77.69 \pm 3.24$ \\
+    4 & $84.50 \pm 2.99$ & $84.00 \pm 3.20$ \\
+    5 & $88.06 \pm 3.12$ & $87.44 \pm 2.92$ \\
+    6 & $91.06 \pm 2.54$ & $90.25 \pm 2.36$ \\
+    \bottomrule
+    \end{tabular}
+\end{table}
+
+
+
+% Eye-band occlusion defeats both models alike. At $10\%$ band height, accuracy drops to $38.75\%$ (Standard) and $40.00\%$ (Drop-3), falling further to $11.25\%$ and $20.00\%$ at $20\%$ height. Dropping leading components provides little relief against localized masking of the eyes.
+
+% In the training-count sweep (Figure~\ref{fig:training_count}), both models follow nearly parallel learning curves across $20$ repeated CV fold scores: mean accuracy rises by about $21$ percentage points from $2$ to $6$ photos per person ($70.4\%$ to $91.1\%$ for Standard; $69.3\%$ to $90.3\%$ for Drop-3), with the steepest improvement between $2$ and $4$ photos per person as fold-to-fold spread narrows.
+
+\FloatBarrier
+
+\subsection{Component Interpretation, Matched-Rank Ablation,
+and Misclassifications}
+
+The component diagnostics reported in Table~\ref{tab:m6}
+reveal strong associations between the leading eigenfaces
+and different illumination patterns. PC1 is associated with
+global brightness ($|r|=0.99$), PC2 with horizontal intensity
+contrast ($|r|=0.94$), and PC3 with vertical intensity contrast
+($|r|=0.72$). Together, these three components account for
+45.3\% of the total development-set variance.
+
+The ANOVA between-subject variance share $\eta^2$ provides
+a complementary description of component variability.
+Despite its strong association with brightness, PC1
+exhibits substantial between-subject variation
+($\eta^2=82.3\%$), whereas PC2 exhibits a lower share
+($\eta^2=46.9\%$).
+
+To investigate the effect of excluding leading components,
+we progressively discard the first $s$ eigenfaces while
+maintaining a fixed retained dimension $k$. The results
+in Figure~\ref{fig:m6_ablation} show that, at $k=40$,
+excluding PC1 alone reduces illumination robustness,
+whereas excluding the first two components increases
+accuracy from 18.81\% to 80.06\%.
+
+Similar behaviour is observed at $k=30$. Excluding
+additional components provides limited further improvement
+under illumination, while eventually reducing clean
+recognition accuracy. These observations are consistent
+with the strong association between PC2 and horizontal
+intensity contrast.
+
+% \subsection{Component Interpretation, Matched-\texorpdfstring{$k$}{k} Ablation, and Clean Errors}
+
+%Quantitative proxy correlations confirm that illumination variation is concentrated at the top of the spectrum (Table~\ref{tab:m6} and Figure~\ref{fig:m6_comp}). On the $320$ development portraits, PC~1 tracks overall brightness ($|r| = 0.99$), PC~2 tracks left--right shading ($|r| = 0.94$), and PC~3 tracks vertical contrast ($|r| = 0.72$, with a secondary echo in PC~4 at $|r| = 0.60$). Beyond PC~5, correlations with all three brightness and directional-shading proxies fall to $|r| \le 0.10$, while the fourth proxy in Figure~\ref{fig:m6_comp} (image intensity standard deviation, capturing overall contrast) remains modest and reaches at most $|r| = 0.19$ at PC~7.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Illumination proxy correlations ($r$, sign tied to the canonical orientation of $U$) and ANOVA between-subject variance share ($\eta^2$) for PCs~1--5 on the development set.}
+\label{tab:m6}
+\begin{tabular}{cccccc}
+\toprule
+PC & Explained Var. & Between-subject $\eta^2$ & Global Brightness $r$ & Left--Right $r$ & Top--Bottom $r$ \\
+\midrule
+1 & 23.81\% & 82.28\% & $+0.99$ & $+0.25$ & $-0.03$ \\
+2 & 13.13\% & \textbf{46.86\%} & $+0.12$ & $\mathbf{-0.94}$ & $-0.13$ \\
+3 & 8.37\%  & 78.41\% & $+0.03$ & $+0.08$ & $\mathbf{+0.72}$ \\
+4 & 5.07\%  & 77.65\% & $+0.06$ & $-0.08$ & $+0.60$ \\
+5 & 3.69\%  & 73.00\% & $+0.08$ & $-0.03$ & $-0.21$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% \begin{figure}[htbp]
+%     \centering
+%     \includegraphics[width=0.78\textwidth]{figures/m6_component_interpretation.png}
+%     \caption{Left: $|r|$ between PC~1--12 scores and four image proxies (brightness, left--right contrast, top--bottom contrast, and pixel intensity standard deviation). Right: explained variance vs.\ between-subject identity share $\eta^2$ for PC~1--20.}
+%     \label{fig:m6_comp}
+% \end{figure}
+
+% ANOVA $\eta^2$ separates the top components further. PC~1 still retains $82.3\%$ between-subject variance because average image brightness differs consistently across subjects (skin tone, hair, and framing). By contrast, PC~2 has the lowest identity share among the first eleven components ($\eta^2 = 46.9\%$, leaving $53.1\%$ within-subject variation; only the much weaker PCs~12, 19, and 20 fall lower at $44.7\%$, $41.6\%$, and $43.4\%$).
+
+% The matched-$k$ ablation in Figure~\ref{fig:m6_ablation} isolates each component's effect at fixed rank ($k \in \{30, 40\}$). Under lighting ($\alpha = 0.3$) at $k = 40$, keeping all modes gives $18.8\%$ accuracy and dropping only PC~1 ($s = 1$) dips to $13.7\%$. Removing PCs~1--2 ($s = 2$) raises lighting accuracy to $80.1\%$ while clean accuracy reaches $92.2\%$. Dropping five components ($s = 5$) yields the highest lighting score ($82.9\%$) but costs roughly $3$ percentage points on clean faces ($87.9\%$), whereas clean differences among $s \in \{0, 2, 3\}$ ($91.1\%$, $92.2\%$, $90.1\%$) lie within one fold standard deviation ($\pm 2.0\%$--$2.8\%$). Eye-occlusion accuracy stays low ($15\%$--$25\%$) for every offset.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.76\textwidth]{figures/m6_matched_k_ablation.png}
+    \caption{Mean validation accuracy (\%) for progressive
+    component exclusion at fixed retained dimensions
+    $k=30$ and $k=40$. Lighting perturbation strength is
+    $\alpha=0.3$ and eye-band occlusion fraction is $f=0.2$.
+    Results are averaged over 20 cross-validation folds.}
+    \label{fig:m6_ablation}
+\end{figure}
+
+Across the $80$ clean test photos, the two models make $9$ unique errors in total (complete gallery in Appendix~\ref{app:figures}, Figure~\ref{fig:app_mis_all}): $5$ shared failures tied to noticeable head turns or expressions, $2$ side-lit errors missed by Standard Eigenfaces but corrected by Drop-3, and $2$ narrow-margin errors introduced by Drop-3. Figure~\ref{fig:m6_mis} shows one rescued case (Test~\#8): side shading pulls standard Euclidean matching toward a different subject wearing glasses whose lighting matches, whereas dropping PCs~1--3 recovers the true subject.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.70\textwidth]{figures/m6_misclassification_report.png}
+    \caption{Representative clean test-set misclassification
+    corrected by excluding the first three eigenfaces.
+    Standard Eigenfaces incorrectly identifies the query as
+    subject S12, whereas Drop-3 Eigenfaces correctly identifies
+    subject S03.}
+    \label{fig:m6_mis}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Computational Performance and Numerical Stability}
+
+Figure~\ref{fig:scaling} compares the computational performance
+of direct and Gram-matrix SVD under increasing image dimension
+and sample count. Table~\ref{tab:scaling} in
+Appendix~\ref{app:scaling} gives the full sample-count results.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.90\textwidth]{figures/scaling_runtime.png}
+    % For a future revision, show only the two exact solvers compared in the text.
+    \caption{Solver fit times at $k = 50$ as image resolution increases on Olivetti (left) and sample count increases on LFW (right). The dashed line marks $n = d$.}
+    \label{fig:scaling}
+\end{figure}
+
+In the resolution-scaling experiment, Gram-matrix SVD
+consistently achieves lower runtime than direct SVD.
+At a resolution of $160\times160$, fitting time decreases
+from 295.4 ms to 85.7 ms, corresponding to a speedup
+of approximately $3.4\times$.
+
+A similar advantage is observed when increasing the number
+of samples. For 3,500 LFW images, direct SVD requires
+4.88 s, compared with 2.48 s for Gram-matrix SVD.
+These differences reflect practical computational efficiency
+rather than a change in the leading asymptotic complexity.
+
+The runtime advantage does not necessarily imply reduced
+memory consumption. At the largest sample count, peak
+traced allocations reach 363.2 MiB for direct SVD and
+492.8 MiB for Gram-matrix SVD (Figure~\ref{fig:app_scaling_diagnostics}, left panel).
+
+For the real datasets, the leading 50 components computed
+by both methods provide virtually identical reconstruction
+errors. However, the synthetic conditioning experiment in
+Table~\ref{tab:conditioning} reveals substantial differences
+in numerical stability.
+
+At an effective condition number of $10^6$, the Gram
+orthogonality defect reaches approximately $3.3\times10^{-5}$,
+whereas direct SVD maintains accuracy close to machine
+precision. Furthermore, at a condition number of $10^8$,
+the eigenvalue threshold of the Gram solver retains only
+29 of the 39 nonzero modes.
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Numerical difficult case: synthetic ill-conditioning sweep ($d = 200$, $n = 40$, $39$ active modes, threshold $\lambda_j > 10^{-12}\lambda_1$).}
+    \label{tab:conditioning}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{cccccc}
+    \toprule
+    $\kappa$ & Gram Retained & Direct Orth.\ Defect & Gram Orth.\ (All Ret.) & Gram Orth.\ (Top 20) & Gram Max Rel.\ $\sigma$ Err. \\
+    \midrule
+    $10^2$ & 39 / 39 & $2.64 \times 10^{-15}$ & $8.94 \times 10^{-13}$ & $1.39 \times 10^{-14}$ & $1.33 \times 10^{-13}$ \\
+    $10^4$ & 39 / 39 & $3.04 \times 10^{-15}$ & $4.17 \times 10^{-9}$  & $3.97 \times 10^{-13}$ & $1.88 \times 10^{-9}$  \\
+    $10^6$ & 38 / 39 & $3.29 \times 10^{-15}$ & $3.34 \times 10^{-5}$  & $1.99 \times 10^{-11}$ & $1.44 \times 10^{-5}$  \\
+    $10^8$ & 29 / 39 & $3.88 \times 10^{-15}$ & $2.14 \times 10^{-5}$  & $3.59 \times 10^{-9}$  & $4.36 \times 10^{-6}$  \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+
+These results demonstrate the trade-off between practical
+computational efficiency and numerical stability.
+
+% Solver ranking depends cleanly on matrix aspect ratio and whether a full or truncated spectrum is computed (Table~\ref{tab:scaling} and Figure~\ref{fig:scaling}). In the Olivetti resolution sweep ($n = 320$, left panel), the Gram method is the fastest full-spectrum solver at every size and fastest overall from $64 \times 64$ upward ($85.7\,\mathrm{ms}$ vs.\ $295.4\,\mathrm{ms}$ for direct SVD at $160 \times 160$); at $32 \times 32$, rank-$50$ randomized SVD is slightly faster ($7.7$ vs.\ $9.0\,\mathrm{ms}$). Since both exact solvers scale as $O(dn^2)$ when $d \ge n$, Gram's advantage here is a constant factor rather than a lower exponent.
+
+% On LFW sample-count scaling (Figure~\ref{fig:scaling}, right panel, and Table~\ref{tab:scaling}), Gram SVD leads through $n = 240$, and the crossover to randomized SVD occurs between $n = 240$ and $n = 500$ (our grid does not resolve the crossing further; the non-monotone median at $n = 240$ reflects timing jitter on small inputs). At $n = 3{,}500$, rank-$50$ randomized SVD finishes in $72.3\,\mathrm{ms}$ (three-fit range $71.5$--$93.6\,\mathrm{ms}$), compared with $4.88\,\mathrm{s}$ (range $4.70$--$5.67\,\mathrm{s}$) for direct full SVD and $12.80\,\mathrm{s}$ (range $9.05$--$13.21\,\mathrm{s}$) for the library full SVD, both of which compute all $2{,}914$ triplets. The $67.5\times$ median ratio against direct SVD (spread $50$--$79\times$) therefore reflects both rank-$50$ truncation and randomization, not randomization alone. The library full SVD is also $2.6$--$4.3\times$ slower than direct SVD at every $n$ because the two stacks link to different linear-algebra backends (Appendix~\ref{app:repro}).
+
+% In peak recorded memory at $n = 3{,}500$ (Figure~\ref{fig:app_scaling_diagnostics}, left panel), randomized SVD uses $2.3\times$ less memory than direct SVD ($155.7$ vs.\ $363.2\,\mathrm{MiB}$) and $3.2\times$ less than the library solver ($492.9\,\mathrm{MiB}$). As shown in the right panel, its basis is orthonormal to $4.6 \times 10^{-15}$, though orthonormality alone does not guarantee spectral accuracy: rank-$50$ relative Frobenius error is $0.4063$ versus the optimal $0.4034$ ($+0.29$ percentage points), and on the first Olivetti fold its largest relative singular-value error among the top $50$ modes is $4.1\%$. We did not run downstream recognition with the randomized basis.
+
+\FloatBarrier
+
+\section{Discussion}
+
+\subsection{Why Explained Variance Diverges from Identity Separation}
+
+PCA minimizes squared pixel error across the dataset without class labels. Broad illumination changes move thousands of pixels in unison, inflating their singular values so that three global modes claim nearly half of total variance. Identity cues such as eye spacing, nose shape, and mouth proportions alter far fewer pixels and reside in mid-range components. As a result, clean recognition already saturates around $30$--$40$ coordinates, whereas pushing variance retention from $90\%$ to $99\%$ adds $160$ trailing modes that slightly refine pixel detail without changing classification accuracy.
+
+\subsection{Global Lighting vs.\ Localized Occlusion and Gallery Size}
+
+The robustness tests show what a global linear subspace can and cannot handle. A smooth horizontal lighting shift projects heavily onto low-frequency illumination directions, especially PC~2; working in the orthogonal complement removes most of the shift before Euclidean distances are evaluated. A sharp black bar across the eyes behaves oppositely: because it is spatially localized and discontinuous, its projection leaks large errors across nearly every eigenface coordinate at once, corrupting nearest-neighbor distances regardless of how many leading components are removed.
+
+The gallery-size curves point to a practical requirement for nearest-neighbor classification in linear subspaces: with only two portraits per subject, mild expression or pose changes leave a query far from its true cluster. Increasing coverage to four photos per subject captures much of each subject's natural variation, after which gains taper off. Standard and Drop-3 also track each other closely across every sample count, showing that dropping leading illumination modes does not require larger galleries.
+
+\subsection{Refining the ``Drop Top 3 PCs'' Heuristic and Failure Modes}
+
+Although discarding the top three eigenfaces is a well-known heuristic~\cite{Belhumeur1997Fisherfaces}, our diagnostics show a finer structure on Olivetti. PC~1 tracks brightness yet carries strong cross-subject signal ($\eta^2 = 82.3\%$), whereas PC~2 combines strong left--right shading sensitivity with the weakest identity share among the leading components ($\eta^2 = 46.9\%$). Removing PC~1 alone therefore hurts slightly, while removing PCs~1--2 produces nearly the entire lighting recovery without eroding clean accuracy. Pushing removal further to $s = 5$ squeezes out a few extra points under side lighting at the expense of clean identity features.
+
+Error inspection points to the main geometric limit of pixel-space PCA~\cite{ShakhnarovichMoghaddam2005}: five of the nine clean failures occur in both models under noticeable head rotation or facial expression (for example, Test~\#66 and Test~\#75), where landmarks shift across pixel coordinates. The remaining split is a straightforward trade-off: two side-lit queries (including Test~\#8) are rescued by Drop-3, while two narrow-margin queries flip when PC~1 and PC~3 are omitted.
+
+\subsection{Algorithmic Trade-Offs at Scale}
+
+The scaling and conditioning results give a clear guide for picking a solver. When $d \gg n$ and the leading modes are well conditioned, Gram-matrix SVD provides exact eigenfaces at lower wall-clock cost than direct SVD. On ill-conditioned matrices ($\kappa \ge 10^6$), however, squaring $A_c$ amplifies rounding error as $O(\varepsilon \kappa^2)$ and forces a return to direct SVD (Table~\ref{tab:conditioning}). When $n$ grows into the hundreds and eventually exceeds $d$, exact Gram and direct solvers enter the $O(d^2 n + d^3)$ regime: cost becomes linear in $n$ but carries a large $d^2$ prefactor ($d = 2{,}914$), whereas randomized SVD scales as $O(dn\ell)$ with $\ell = 60 \ll d$, cutting both runtime and memory sharply whenever only a modest rank-$k$ basis is required.
+
+\subsection{Limitations and Methodological Transparency}
+\label{sec:limits}
+
+A few limitations are worth keeping in mind:
+\begin{itemize}
+    \item \emph{Test-set reuse history:} No model or hyperparameter in the final pipeline was fitted or selected on the $80$ test photos. During the exploratory phase, additional classification variants were evaluated, including cosine-distance matching, nearest-centroid classification, and whitened PCA. These variants were excluded from the final experimental pipeline to simplify the methodological framework and focus on Euclidean nearest-neighbor classification, rather than on the basis of their observed test performance. In the final pipeline, dimensionality selection was performed exclusively through development-set cross-validation, with the reserved test split used for performance evaluation.
+    \item \emph{Single-split stress tests and synthetic probes:} Lighting and occlusion sweeps are evaluated on a single $80$-photo split ($1.25\%$ per image, motivating the repeated $5 \times 4$ CV ablation on development data), and linear ramps or solid eye bars approximate real illumination and occlusion only schematically.
+    \item \emph{Scaling scope:} Timings bundle centering and factorization without separating setup from solve, our baseline compares rank-$50$ randomized SVD against full-SVD solvers across differing BLAS libraries rather than an exact truncated eigensolver (such as Lanczos/ARPACK), and recognition accuracy was not re-evaluated on the randomized basis.
+\end{itemize}
+
+\section{Conclusions}
+
+\begin{enumerate}
+    \item \textbf{Identity dimensionality:} On Olivetti Faces, $30$--$40$ eigenfaces reach $91.25\%$ clean test accuracy, within one image of raw $4{,}096$-pixel 1-NN ($92.50\%$) at over $100\times$ compression. High variance thresholds ($90\%$--$99\%$) match or beat CV by one image ($74/80$, within sampling error) at a $3.6\times$ increase in basis size.
+    \item \textbf{Illumination vs.\ geometry:} The first three components hold $45.3\%$ of pixel variance and track brightness, side shading, and vertical contrast. PC~2 has the lowest identity share among the first eleven components ($\eta^2 = 46.9\%$, or $53.1\%$ within-subject variance); removing PCs~1--2 at fixed $k = 40$ raises lighting accuracy from $18.8\%$ to $80.1\%$, while eye occlusion and strong head turns remain structural limits of unsupervised pixel-space PCA.
+    \item \textbf{Solver selection and next steps:} Gram-matrix SVD is fastest for well-conditioned tall matrices ($d \gg n$), direct SVD is required under severe ill-conditioning (where Gram error scales as $\varepsilon \kappa^2$), and rank-$k$ randomized SVD dominates once $n$ crosses between $240$ and $500$ ($72.3\,\mathrm{ms}$ vs.\ $4.88\,\mathrm{s}$ direct full SVD at $n = 3{,}500$, with $2.3\times$ lower memory and $+0.29$ percentage points extra error). Natural extensions include supervised subspaces such as Fisherfaces (LDA)~\cite{Belhumeur1997Fisherfaces}, photometric illumination normalization, and evaluating classification accuracy directly on randomized and Lanczos-truncated bases.
+\end{enumerate}
+
+{\small
+\bibliographystyle{plain}
+\bibliography{references}
+}
+
+\clearpage
+\appendix
+
+\clearpage
+\appendix
+
+\section{Experimental Parameters and Reproducibility}
+\label{app:reproducibility}
+
+Tables~\ref{tab:experimental_parameters} and
+\ref{tab:computational_environment} summarize the experimental
+configurations and computational environment used throughout the study.
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Dataset specifications and experimental parameters.}
+\label{tab:experimental_parameters}
+\begin{tabularx}{\textwidth}{@{}p{0.25\textwidth}X@{}}
+\toprule
+\textbf{Experiment} & \textbf{Configuration} \\
+\midrule
+
+Olivetti Faces &
+400 grayscale images ($64\times64$), corresponding to 40 subjects,
+with pixel intensities scaled to $[0,1]$. Stratified development/test
+split of 320/80 images (seed 42). \\
+
+Reconstruction &
+$k\in\{1,3,5,10,15,20,30,40,50,60,80,100,120,150,200\}$,
+evaluated on the first development fold. \\
+
+Recognition &
+$k\in\{2,5,10,15,20,25,30,40,50,60,80,100,120,150\}$;
+four-fold stratified cross-validation (seed 42). \\
+
+Lighting perturbation &
+Horizontal intensity ramp from $-\alpha$ to $+\alpha$,
+with $\alpha\in\{0,0.1,\dots,0.7\}$.
+Pixel intensities are clipped to $[0,1]$. \\
+
+Eye-band occlusion &
+Black horizontal band centered at 35\% of the image height,
+with relative height $f\in\{0,0.1,\dots,0.7\}$. \\
+
+Training sample count &
+Nested subsets of $\{2,3,4,5,6\}$ images per subject.
+Fixed retained dimensions $k=40$ (standard) and $k=30$ (Drop-3).
+Five repetitions of four-fold stratified CV (seeds 42--46). \\
+
+Component diagnostics &
+First 20 principal components fitted on the 320 development
+images. Pearson correlations and ANOVA between-subject
+variance share $\eta^2$. \\
+
+Matched-rank ablation &
+$k\in\{30,40\}$ retained components,
+$s\in\{0,1,2,3,5\}$ excluded leading components.
+Lighting $\alpha=0.3$, occlusion $f=0.2$.
+Five repetitions of four-fold stratified CV (seeds 42--46). \\
+
+Resolution scaling &
+Fixed $n=320$ Olivetti development images, resized through
+bilinear interpolation to square resolutions with side lengths
+$\{32,64,96,128,160\}$ pixels. \\
+
+Sample-count scaling &
+LFW grayscale images ($62\times47$, $d=2914$).
+Nested subsets of a seed-42 permutation with
+$n\in\{120,240,500,1000,2000,3500\}$. \\
+
+Numerical conditioning &
+Synthetic centered matrices with $d=200$, $n=40$,
+39 nonzero singular values, and effective condition numbers
+$\kappa\in\{10^2,10^4,10^6,10^8\}$. \\
+
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Computational environment and measurement protocol.}
+\label{tab:computational_environment}
+\begin{tabularx}{\textwidth}{@{}p{0.25\textwidth}X@{}}
+\toprule
+\textbf{Item} & \textbf{Specification} \\
+\midrule
+
+Hardware and OS &
+10-core Apple Silicon (arm64), macOS 15.6.1. \\
+
+Software &
+Python 3.9.6, NumPy 2.0.2, SciPy 1.13.1,
+scikit-learn 1.6.1. \\
+
+Numerical backend &
+NumPy linked against Apple Accelerate (BLAS/LAPACK). \\
+
+Scaling experiments &
+Direct and Gram-matrix SVD perform full factorizations.
+Numerical diagnostics are evaluated on the leading $k=50$
+components. \\
+
+Runtime &
+Median wall-clock time of three complete model fits,
+including centering and factorization.
+Memory tracing is enabled during the first repetition. \\
+
+Memory &
+Peak traced allocation measured using \texttt{tracemalloc}
+during the first fit. Internal C/LAPACK allocations are not
+fully captured by this measurement. \\
+
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\FloatBarrier
+
+\section{Supplementary Recognition Results}
+\label{app:recognition}
+
+Figure~\ref{fig:perturbation_examples} illustrates the synthetic
+perturbations used in the robustness experiments.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]
+    {figures/m5_perturbations.png}
+    \caption{Examples of increasing horizontal illumination
+    perturbation (top) and eye-band occlusion (bottom).}
+    \label{fig:perturbation_examples}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figures/m6_component_interpretation.png}
+    \caption{Left: $|r|$ between PC~1--12 scores and four image proxies (brightness, left--right contrast, top--bottom contrast, and pixel intensity standard deviation). Right: explained variance vs.\ between-subject identity share $\eta^2$ for PC~1--20.}
+    \label{fig:m6_comp}
+\end{figure}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[
+        width=0.95\textwidth,
+        height=0.75\textheight,
+        keepaspectratio
+    ]{figures/m6_misclassifications.png}
+
+    \caption{All nine unique clean test-set misclassifications
+    observed across Standard Eigenfaces ($k=40$) and Drop-3
+    Eigenfaces ($k=30$). Each row shows the query image,
+    an incorrectly predicted training image, and the closest
+    training image belonging to the true subject.
+    For shared failures, the incorrect match displayed is
+    that of Standard Eigenfaces.}
+    \label{fig:all_misclassifications}
+\end{figure}
+
+\FloatBarrier
+
+\section{Supplementary Computational Results}
+\label{app:scaling}
+
+Tables~\ref{tab:resolution_scaling} and
+\ref{tab:sample_scaling} report the complete runtime and
+peak traced memory measurements for the two scaling experiments.
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Resolution scaling on 320 Olivetti development images.}
+\label{tab:resolution_scaling}
+\begin{tabular}{@{}rr rrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{\textbf{Runtime (ms)}}
+  & \multicolumn{2}{c}{\textbf{Memory (MiB)}} \\
+\cmidrule(lr){3-4}
+\cmidrule(lr){5-6}
+\textbf{Resolution} & $\boldsymbol{d}$
+& \textbf{Direct} & \textbf{Gram}
+& \textbf{Direct} & \textbf{Gram} \\
+\midrule
+$32\times32$   & 1024  & 21.39  & 8.95  & 10.80  & 12.34 \\
+$64\times64$   & 4096  & 111.26 & 17.67 & 40.82  & 42.29 \\
+$96\times96$   & 9216  & 113.79 & 33.22 & 90.86  & 92.21 \\
+$128\times128$ & 16384 & 187.62 & 60.84 & 160.91 & 162.10 \\
+$160\times160$ & 25600 & 295.40 & 85.74 & 250.98 & 251.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption{Sample-count scaling on LFW images with fixed
+$d=2914$.}
+\label{tab:sample_scaling}
+\begin{tabular}{@{}r rrrr@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{Runtime (ms)}}
+& \multicolumn{2}{c}{\textbf{Memory (MiB)}} \\
+\cmidrule(lr){2-3}
+\cmidrule(lr){4-5}
+$\boldsymbol{n}$
+& \textbf{Direct} & \textbf{Gram}
+& \textbf{Direct} & \textbf{Gram} \\
+\midrule
+120   & 13.40   & 4.08    & 10.81  & 10.96 \\
+240   & 42.69   & 9.29    & 21.81  & 22.62 \\
+500   & 86.30   & 29.89   & 46.40  & 50.16 \\
+1000  & 207.28  & 99.84   & 96.60  & 111.80 \\
+2000  & 1678.19 & 553.93  & 208.43 & 269.41 \\
+3500  & 4882.61 & 2482.31 & 363.16 & 492.78 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+
+\end{document}
